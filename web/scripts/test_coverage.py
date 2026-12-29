@@ -36,7 +36,28 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(run['settlement']['simulatedPrizeAmount'], 15)
         self.assertEqual(settle_archive({'runs': [run]}, [draw]), 0)
 
-    def test_default_keeps_three_blues_and_spreads_eighteen_reds(self):
+    def test_default_is_one_compound_with_fusion_reds_and_multiscale_blues(self):
+        from coverage_v5 import DEFAULT_PLAN
+        data = json.loads(DATA.read_text(encoding='utf-8'))
+        def generate(plan):
+            payload = dict(action='recommend', draws=data['draws'], plan=plan, evaluation=data['defaultEvaluation'])
+            return json.loads(browser_request(json.dumps(payload)))
+        report = generate(DEFAULT_PLAN)
+        self.assertEqual(len(report['predictions']), 1)
+        self.assertEqual(report['predictions'], data['defaultRecommendation']['predictions'])
+        ticket = report['predictions'][0]
+        self.assertEqual(ticket['modelVersion'], 'compound_v6')
+        old = generate(dict(DEFAULT_PLAN, modelVersion='auto'))['predictions'][0]
+        self.assertEqual(ticket['redBalls'], old['redBalls'])
+        self.assertEqual(len(set(ticket['blueBalls'])), 3)
+        self.assertEqual(len(ticket['ballDetails']), 9)
+        blue = {r['number']: r['totalScore'] for r in report['rankings']['blues']}
+        self.assertEqual({r['number']: r['totalScore'] for r in ticket['ballDetails'] if r['color'] == 'blue'},
+                         {n: blue[n] for n in ticket['blueBalls']})
+        with self.assertRaises(ValueError):
+            generate(dict(DEFAULT_PLAN, blueCount=4))
+
+    def test_v5_keeps_three_blues_and_spreads_eighteen_reds(self):
         data = json.loads(DATA.read_text(encoding='utf-8'))
         def generate(plan):
             payload = dict(action='recommend', draws=data['draws'], plan=plan, evaluation=data['defaultEvaluation'])
@@ -44,7 +65,6 @@ class CoverageTests(unittest.TestCase):
         old = generate(dict(PLAN, modelVersion='auto', singleCount=0, compoundCount=1, blueCount=3))[0]
         new = generate(PLAN)
         self.assertEqual(len(new), 3)
-        self.assertEqual(new, data['defaultRecommendation']['predictions'])
         self.assertEqual(new, generate(PLAN))
         self.assertEqual(new[0]['redBalls'], old['redBalls'])
         self.assertEqual(sorted(n for p in new for n in p['blueBalls']), old['blueBalls'])
@@ -61,6 +81,10 @@ class CoverageTests(unittest.TestCase):
         rows = replay(sample, 1)
         self.assertEqual(rows[0]['ensemble_fusion']['reds'], [[6, 11, 16, 19, 32, 33]])
         self.assertEqual(rows[0]['coverage_v5']['blues'], [5, 8, 15])
+        self.assertEqual(rows[0]['compound_v6']['blues'], [10, 11, 14])
+        self.assertEqual(rows[0]['compound_v6']['reds'], rows[0]['ensemble_fusion']['reds'])
+        self.assertEqual(sample[0].blueBall, 12)
+        self.assertFalse(rows[0]['compound_v6']['won'])
         changed = [core.SsqDraw(sample[0].issue, sample[0].date, [1, 2, 3, 4, 5, 6], 5), *sample[1:]]
         again = replay(changed, 1)
         for key in ('coverage_v5', 'ensemble_fusion'):
@@ -68,6 +92,11 @@ class CoverageTests(unittest.TestCase):
             self.assertEqual(rows[0][key]['blues'], again[0][key]['blues'])
             self.assertEqual(again[0][key]['bets'], 3)
             self.assertTrue(again[0][key]['won'])
+        self.assertEqual(again[0]['compound_v6']['blues'], rows[0]['compound_v6']['blues'])
+        self.assertFalse(again[0]['compound_v6']['won'])
+        self.assertEqual(core.settle_server_prediction(
+            dict(redBalls=rows[0]['compound_v6']['reds'][0], blueBalls=rows[0]['compound_v6']['blues']),
+            core.SsqDraw(sample[0].issue, sample[0].date, sample[0].redBalls, 14))['prizeAmount'], 5)
 
 
 if __name__ == '__main__':

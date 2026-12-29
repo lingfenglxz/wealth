@@ -7,7 +7,7 @@ from statistics import mean, pstdev
 from update_data import PUBLIC, DATA
 
 sys.path.insert(0, str(PUBLIC))
-from coverage_v5 import VERSION, LEGACY, RANDOM, replay, summarize, core, evaluate
+from coverage_v5 import COMPOUND, VERSION, LEGACY, RANDOM, replay, summarize, core, evaluate
 
 
 def random_controls(draws, count=100):
@@ -44,10 +44,10 @@ def main():
     for n in sorted({10, 30, 60, 100, 360, args.size}):
         if n > args.size:
             continue
-        for model in (LEGACY, VERSION, RANDOM):
+        for model in (LEGACY, COMPOUND, VERSION, RANDOM):
             stats = summarize([r[model] for r in rows[:n]])
             print(model, json.dumps(stats), flush=True)
-    if args.size >= 360 and data['latestIssue'] == draws[0].issue and data['defaultEvaluation'].get('evaluationVersion') == VERSION:
+    if args.size >= 360 and data['latestIssue'] == draws[0].issue and data['defaultEvaluation'].get('evaluationVersion') == COMPOUND:
         assert evaluate(draws, rows=rows) == data['defaultEvaluation'], 'published replay mismatch'
     print('Disjoint controls', random_controls(draws[:args.size]))
 

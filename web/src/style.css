@@ -20,4 +20,7 @@ tr.current{background:#edf2ff;color:#3347a0;font-weight:600}
 @media(max-width:600px){
   .ticket .number-row,.ticket .balls{gap:4px}
   .ticket .ball{width:clamp(24px,8.3vw,34px);height:clamp(24px,8.3vw,34px);font-size:13px}
+  .ticket .number-row:has(.blue:nth-child(3)){gap:3px}
+  .ticket .number-row:has(.blue:nth-child(3)) .balls{gap:2px}
+  .ticket .number-row:has(.blue:nth-child(3)) .ball{width:clamp(21px,6.9vw,34px);height:clamp(21px,6.9vw,34px);font-size:12px}
 }

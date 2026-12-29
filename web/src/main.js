@@ -6,7 +6,7 @@ import { synchronize, authorized, authorizationRemembered, authorizationStorageK
 import { validateSourceStatus, pendingIssue, assertDrawConfirmed } from './source-status.js';
 
 const app = document.querySelector('#app');
-const names = { coverage_v5: '分散覆盖 V5', auto: '原融合复式', ensemble_fusion: '原融合复式', recent_focus_v3: '近期优先', hit_rate_v4: '命中率模型', balanced_v2: '均衡模型', baseline_v1: '长期基线', uniform_random_v0: '随机对照' };
+const names = { compound_v6: '多窗口复式 V6', auto: '原融合复式', ensemble_fusion: '原融合复式', coverage_v5: '分散覆盖 V5', recent_focus_v3: '近期优先', hit_rate_v4: '命中率模型', balanced_v2: '均衡模型', baseline_v1: '长期基线', uniform_random_v0: '随机对照' };
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const balls = (values, blue = false) => `<span class="balls">${values.map(n => `<span class="ball ${blue ? 'blue' : ''}">${String(n).padStart(2, '0')}</span>`).join('')}</span>`;
 const date = timestamp => new Date(Number(timestamp)).toLocaleString('zh-CN');
@@ -117,8 +117,8 @@ function card(prediction, index) {
   return `<article class="ticket"><div class="row"><strong>${prediction.modelVersion === 'coverage_v5' ? '第 ' + (index + 1) + ' 注' : '方案 ' + (index + 1)}</strong><span class="muted">${prediction.redBalls.length} 红 + ${prediction.blueBalls.length} 蓝 · ${bets} 注 / ¥${bets * 2}</span></div><div class="number-row">${balls(prediction.redBalls)}<span class="separator">＋</span>${balls(prediction.blueBalls, true)}</div><p class="muted">${escape(prediction.note)}</p><details><summary>选号依据与单球评分</summary><ul>${(prediction.reasons || []).map(reason => `<li>${escape(reason)}</li>`).join('')}</ul><div class="table-scroll"><table><thead><tr><th>号码</th><th>综合分</th><th>全历史次数</th><th>遗漏期数</th></tr></thead><tbody>${(prediction.ballDetails || []).map(d => `<tr><td>${escape(d.number ?? d.ball)}</td><td>${escape(d.totalScore ?? d.total ?? d.score)}</td><td>${escape(d.fullCount)}</td><td>${escape(d.missCount)}</td></tr>`).join('')}</tbody></table></div></details></article>`;
 }
 const percent = value => (value * 100).toFixed(1) + '%';
-function evaluationHtml(evaluation, selected = 'coverage_v5') {
-  if (evaluation?.evaluationVersion !== 'coverage_v5' || !Array.isArray(evaluation.modelReports)) return '';
+function evaluationHtml(evaluation, selected = defaultPlan.modelVersion) {
+  if (evaluation?.evaluationVersion !== defaultPlan.modelVersion || !Array.isArray(evaluation.modelReports)) return '';
   const reports = evaluation.modelReports;
   const active = reports.find(r => r.version === selected);
   if (!Array.isArray(active?.recent) || reports.some(r => !Number.isFinite(r.selectionScore))) return '';
@@ -140,7 +140,7 @@ function recommendationHtml() {
   const plan = state.plan;
   const latest = state.runs.find(r => r.sourceIssue === data?.latestIssue &&
     r.plan?.modelVersion === plan.modelVersion && r.plan.recentWindow === plan.recentWindow &&
-    r.report?.evaluation?.evaluationVersion === 'coverage_v5');
+    r.report?.evaluation?.evaluationVersion === defaultPlan.modelVersion);
   const saved = latest?.report;
   const spread = plan.modelVersion === 'coverage_v5';
   const model = plan.modelVersion === 'auto' ? 'ensemble_fusion' : plan.modelVersion;
@@ -190,13 +190,16 @@ function render() {
       const key = planKey(state.plan);
       const isDefault = state.plan.recentWindow === defaultPlan.recentWindow;
       const standard = isDefault && state.plan.modelVersion === defaultPlan.modelVersion;
-      if (data.defaultEvaluation?.evaluationVersion !== 'coverage_v5') throw new Error('方案版本已更新，请刷新网站后重试');
+      if (data.defaultEvaluation?.evaluationVersion !== defaultPlan.modelVersion) throw new Error('方案版本已更新，请刷新网站后重试');
       message = standard ? '正在读取最新方案' : '正在浏览器内计算，请保持页面打开'; render();
       const report = standard
         ? { ...data.defaultRecommendation, evaluation: data.defaultEvaluation }
         : await compute({ action: 'recommend', draws: data.draws, plan: state.plan, evaluation: isDefault ? data.defaultEvaluation : state.evaluations[key] });
       const bets = report.predictions.reduce((sum, p) => sum + combination(p.redBalls.length, 6) * p.blueBalls.length, 0);
-      if (bets !== 3 || report.analysis.latestIssue !== data.latestIssue) throw new Error('方案预算或开奖期号异常，已停止保存');
+      const shapeMatches = report.predictions.length === state.plan.singleCount + state.plan.compoundCount &&
+        report.predictions.every(p => p.modelVersion === (state.plan.modelVersion === 'auto' ? 'ensemble_fusion' : state.plan.modelVersion) &&
+          p.redBalls.length === 6 && p.blueBalls.length === state.plan.blueCount);
+      if (!shapeMatches || bets !== 3 || report.analysis.latestIssue !== data.latestIssue) throw new Error('方案号码、预算或开奖期号异常，已停止保存');
       const id = `${key}|${state.plan.modelVersion}`;
       const run = { id, createdAt: Date.now(), targetIssue: report.analysis.targetIssue, sourceIssue: data.latestIssue, plan: { ...state.plan }, predictions: report.predictions, report };
       await commitState(current => ({ ...current, runs: mergeRuns(current.runs, [run]), evaluations: { [key]: report.evaluation } })); result = report;

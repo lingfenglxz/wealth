@@ -4,15 +4,16 @@ export function planFor(modelVersion, recentWindow) {
   return { singleCount: spread ? 3 : 0, compoundCount: spread ? 0 : 1, redCount: 6,
     blueCount: spread ? 1 : 3, recentWindow, modelVersion };
 }
-export const defaultPlan = planFor('coverage_v5', 500);
-export const emptyState = () => ({ schemaVersion: 2, plan: { ...defaultPlan }, runs: [], evaluations: {} });
+export const defaultPlan = planFor('compound_v6', 500);
+const planVersion = 6;
+export const emptyState = () => ({ schemaVersion: 2, planVersion, plan: { ...defaultPlan }, runs: [], evaluations: {} });
 export function validBalls(reds, blues) {
   return Array.isArray(reds) && Array.isArray(blues) && reds.length >= 6 && reds.length <= 20 && blues.length >= 1 && blues.length <= 16 && new Set(reds).size === reds.length && new Set(blues).size === blues.length && reds.every(n => Number.isInteger(n) && n >= 1 && n <= 33) && blues.every(n => Number.isInteger(n) && n >= 1 && n <= 16);
 }
 export function validatePlan(plan) {
   const limits = { singleCount: [0, 10], compoundCount: [0, 5], redCount: [6, 20], blueCount: [1, 16], recentWindow: [30, 500] };
   for (const [key, [min, max]] of Object.entries(limits)) if (!Number.isInteger(plan[key]) || plan[key] < min || plan[key] > max) throw new Error('参数范围错误：' + key);
-  if (!['coverage_v5', 'auto', 'recent_focus_v3', 'hit_rate_v4', 'balanced_v2', 'baseline_v1'].includes(plan.modelVersion)) throw new Error('未知模型');
+  if (!['compound_v6', 'coverage_v5', 'auto', 'recent_focus_v3', 'hit_rate_v4', 'balanced_v2', 'baseline_v1'].includes(plan.modelVersion)) throw new Error('未知模型');
   const expected = planFor(plan.modelVersion, plan.recentWindow);
   if (Object.keys(expected).some(k => expected[k] !== plan[k])) throw new Error('每期方案固定 3 注，共 6 元');
   return plan;
@@ -54,9 +55,9 @@ export async function loadState() {
     const request = connection.transaction('state').objectStore('state').get('app');
     request.onsuccess = () => {
       const saved = request.result || emptyState();
-      if (saved.planVersion !== 5) {
+      if (saved.planVersion !== planVersion) {
         saved.plan = { ...defaultPlan };
-        saved.planVersion = 5;
+        saved.planVersion = planVersion;
         saved.evaluations = {};
       }
       resolve(saved);

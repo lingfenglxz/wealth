@@ -6,31 +6,61 @@ from statistics import mean, pstdev
 import ssq_core as core
 
 VERSION = 'coverage_v5'
+COMPOUND = 'compound_v6'
 LEGACY = core.ENSEMBLE_MODEL_VERSION
 RANDOM = core.UNIFORM_RANDOM_MODEL_VERSION
-DEFAULT_PLAN = dict(singleCount=3, compoundCount=0, redCount=6, blueCount=1,
-                    recentWindow=500, modelVersion=VERSION)
+DEFAULT_PLAN = dict(singleCount=0, compoundCount=1, redCount=6, blueCount=3,
+                    recentWindow=500, modelVersion=COMPOUND)
 FOLD = core.SSQ_EVALUATION_SAMPLE_LIMIT
 HISTORY = FOLD * core.SSQ_EVALUATION_FOLD_COUNT
 
 
-def red_profile(draws, window):
-    """Blend exponentially decayed red counts. Shrink toward equal weights."""
-    counts = Counter(n for d in draws for n in d.redBalls)
-    misses = core.omission(draws, range(1, 34), lambda d, n: n in d.redBalls)
-    scores = dict.fromkeys(range(1, 34), 0.0)
+def window_scores(draws, window, *, blue):
+    """Normalize each exponentially decayed window, then shrink toward equal weights."""
+    scores = dict.fromkeys(range(1, 17 if blue else 34), 0.0)
     horizons = sorted({min(window, n) for n in (10, 30, 60, 120, 300, 500)})
     for horizon in horizons:
         freq = Counter()
         for age, draw in enumerate(draws[:horizon]):
             weight = 2 ** (-2 * age / horizon)
-            for n in draw.redBalls:
+            for n in ((draw.blueBall,) if blue else draw.redBalls):
                 freq[n] += weight
         peak = max(freq.values())
         for n in scores:
             scores[n] += freq[n] / peak / len(horizons)
+    return {n: round(0.5 + 0.5 * score, 6) for n, score in scores.items()}
+
+
+def red_profile(draws, window):
+    counts = Counter(n for d in draws for n in d.redBalls)
+    misses = core.omission(draws, range(1, 34), lambda d, n: n in d.redBalls)
     return {n: dict(number=n, color='red', fullCount=counts[n], missCount=misses[n],
-                    totalScore=round(0.5 + 0.5 * score, 6)) for n, score in scores.items()}
+                    totalScore=score) for n, score in window_scores(draws, window, blue=False).items()}
+
+
+def compound_blues(draws, scores):
+    # Keep the experiment's seed independent of red sampling and target-issue formatting.
+    rng = random.Random(core.stable_seed(f'compound|blue|{draws[0].issue}'))
+    return sorted(core.weighted_sample(scores, 3, rng))
+
+
+def compound_report(draws, anchor, window, rankings):
+    scores = window_scores(draws, window, blue=True)
+    blues = compound_blues(draws, scores)
+    counts = Counter(d.blueBall for d in draws)
+    misses = core.omission(draws, range(1, 17), lambda d, n: d.blueBall == n)
+    order = sorted(scores, key=lambda n: (-scores[n], n))
+    details = {n: dict(number=n, color='blue', totalScore=scores[n], fullCount=counts[n],
+                       missCount=misses[n]) for n in scores}
+    rankings['blues'] = [dict(details[n], rank=i) for i, n in enumerate(order, start=1)]
+    reds = [x for x in anchor['ballDetails'] if x['color'] == 'red']
+    return dict(anchor, modelVersion=COMPOUND, blueBalls=blues,
+                ballDetails=reds + [details[n] for n in blues],
+                note='6 红 3 蓝复式 · 3 注合计 6 元',
+                analysisSummary='红球沿用原融合复式，蓝球独立进行多窗口加权抽样。',
+                reasons=['红球保留原融合模型的六个号码。',
+                         '蓝球按多个时间窗口的衰减频率加权，不重复抽取三个号码。',
+                         '单球分表示抽样权重，不代表中奖概率。'])
 
 
 def shape_penalty(reds):
@@ -118,6 +148,8 @@ def replay(draws, size, window=500):
         if i < size:
             anchor = predict(LEGACY, legacy_weights(rows[:HISTORY]))
             row[LEGACY] = outcome(actual, anchor)
+            blues = compound_blues(train, window_scores(train, window, blue=True))
+            row[COMPOUND] = outcome(actual, [dict(redBalls=anchor[0]['redBalls'], blueBalls=blues)])
             row[VERSION] = outcome(actual, spread(train, anchor[0], window))
             row[RANDOM] = outcome(actual, predict(RANDOM))
         rows.insert(0, row)
@@ -146,7 +178,7 @@ def summarize(values):
 def evaluate(draws, window=500, rows=None):
     rows = (rows if rows is not None else replay(draws, HISTORY, window))[:HISTORY]
     reports = []
-    for model in (VERSION, LEGACY, RANDOM, *core.MODEL_CONFIGS):
+    for model in (COMPOUND, LEGACY, VERSION, RANDOM, *core.MODEL_CONFIGS):
         values = [r[model] for r in rows]
         folds = [summarize(values[i:i + FOLD]) for i in range(0, HISTORY, FOLD)]
         # Reward observed wins and covering cost, discount unstable folds.
@@ -155,6 +187,6 @@ def evaluate(draws, window=500, rows=None):
         reports.append(dict(version=model, **summarize(values), foldReports=folds,
                             selectionScore=round(max(0, mean(scores) - 0.25 * pstdev(scores)), 2),
                             recent=[summarize(values[:n]) for n in (10, 30, 60, 100)]))
-    return dict(evaluationVersion=VERSION, latestIssue=draws[0].issue, recentWindow=window,
+    return dict(evaluationVersion=COMPOUND, latestIssue=draws[0].issue, recentWindow=window,
                 foldCount=len(folds), sampleLimit=FOLD, legacyWeights=legacy_weights(rows),
-                modelReports=reports, recommendedModelVersion=VERSION)
+                modelReports=reports, recommendedModelVersion=COMPOUND)

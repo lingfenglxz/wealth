@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { emptyState, mergeBackup, validatePlan } from '../src/storage.js';
-test('the default is three singles and all plans respect six yuan', () => {
+import { emptyState, mergeBackup, validatePlan, planFor } from '../src/storage.js';
+test('default is one 6+3 compound and all plans respect six yuan', () => {
   const plan = emptyState().plan;
-  assert.equal(plan.modelVersion, 'coverage_v5');
-  assert.equal(plan.singleCount, 3);
-  assert.equal(plan.compoundCount, 0);
+  assert.deepEqual(validatePlan(plan), { modelVersion: 'compound_v6', recentWindow: 500, singleCount: 0, compoundCount: 1, redCount: 6, blueCount: 3 });
+  const spread = validatePlan(planFor('coverage_v5', 500));
+  assert.equal(spread.singleCount, 3);
+  assert.equal(spread.compoundCount, 0);
+  assert.throws(() => validatePlan({ ...plan, blueCount: 4 }));
   assert.throws(() => validatePlan({ ...plan, singleCount: 4 }));
   assert.throws(() => validatePlan({ ...plan, modelVersion: 'auto', singleCount: 4 }));
 });
