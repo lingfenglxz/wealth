@@ -2,6 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { settlePrediction } from '../src/settlement.js';
+test('lucky pays 3+0 only during confirmed issues, never alongside 3+1', () => {
+  const p = { redBalls: [1, 2, 3, 7, 8, 9], blueBalls: [1, 2, 3] };
+  const draw = { issue: '2026068', redBalls: [1, 2, 3, 4, 5, 6], blueBall: 1 };
+  assert.equal(settlePrediction(p, draw).prizeAmount, 20);
+  assert.equal(settlePrediction(p, { ...draw, issue: '2026076' }).prizeAmount, 10);
+});
 test('settlement matches Python for red counts, hit counts and both blue outcomes', () => {
   const draw = { issue: '2026114', date: '2026-10-06', redBalls: [1, 2, 3, 4, 5, 6], blueBall: 7 };
   const plans = [];
@@ -12,6 +18,9 @@ test('settlement matches Python for red counts, hit counts and both blue outcome
     plans.push({ redBalls: reds, blueBalls: blues });
   }
   const code = "import sys,json;sys.path.insert(0,'public');from ssq_core import SsqDraw,settle_server_prediction;p=json.load(sys.stdin);print(json.dumps([settle_server_prediction(x,SsqDraw(**p['draw'])) for x in p['plans']]))";
-  const expected = JSON.parse(execFileSync('python', ['-c', code], { input: JSON.stringify({ draw, plans }), encoding: 'utf8' }));
-  assert.deepEqual(plans.map(p => settlePrediction(p, draw)), expected);
+  for (const issue of ['2026114', '2026068']) {
+    const actual = { ...draw, issue };
+    const expected = JSON.parse(execFileSync('python', ['-c', code], { input: JSON.stringify({ draw: actual, plans }), encoding: 'utf8' }));
+    assert.deepEqual(plans.map(p => settlePrediction(p, actual)), expected);
+  }
 });

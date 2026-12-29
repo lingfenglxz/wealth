@@ -52,6 +52,8 @@ function fingerprint(text) {
 function richer(a, b) {
   if (a === undefined) return b;
   if (b === undefined) return a;
+  if ((a?.tierCounts?.lucky !== undefined) !== (b?.tierCounts?.lucky !== undefined))
+    return a?.tierCounts?.lucky !== undefined ? a : b;
   const x = stableJson(a), y = stableJson(b);
   return x.length > y.length || (x.length === y.length && x > y) ? a : b;
 }

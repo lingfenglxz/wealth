@@ -15,13 +15,18 @@ test('recommendation, persistence, backup and mobile layout use local runtime an
   await page.goto('./');
   const dataset = await (await page.request.get('./data/ssq.json')).json();
   const latest = dataset.latestIssue;
-  const target = String(Number(latest) + 1);
+  const nextDay = new Date(dataset.draws[0].date);
+  do { nextDay.setUTCDate(nextDay.getUTCDate() + 1); } while (![0, 2, 4].includes(nextDay.getUTCDay()));
+  const target = String(nextDay.getUTCFullYear()) === latest.slice(0, 4) ? String(Number(latest) + 1) : nextDay.getUTCFullYear() + '001';
   await expect(page.getByText(`第 ${latest} 期`, { exact: true })).toBeVisible();
   await page.getByRole('button', { name: '生成推荐并保存' }).click();
   await expect(page.getByText(`第 ${target} 期推荐`, { exact: true })).toBeVisible({ timeout: 180000 });
-  await expect(page.locator('.ticket')).toHaveCount(1);
-  await page.locator('.ticket summary').click();
-  await expect(page.locator('.ticket tbody tr')).toHaveCount(9);
+  await expect(page.locator('.ticket')).toHaveCount(3);
+  await expect(page.locator('.action-row')).toContainText('¥6');
+  await expect(page.locator('.trend')).toContainText('近 30 期');
+  await page.locator('.ticket summary').first().click();
+  await expect(page.locator('.ticket tbody tr')).toHaveCount(21);
+  await expect(page.locator('.ticket').first().locator('tbody tr')).toHaveCount(7);
   await page.screenshot({ path: 'test-results/desktop.png', fullPage: true });
   await page.reload();
   await expect(page.getByText(`第 ${target} 期推荐`, { exact: true })).toBeVisible();
@@ -34,17 +39,27 @@ test('recommendation, persistence, backup and mobile layout use local runtime an
   const saved = JSON.parse(readFileSync('test-results/backup.json', 'utf8'));
   const reference = JSON.parse(execFileSync('python', ['scripts/reference_result.py'], { encoding: 'utf8' }));
   expect(saved.runs[0].predictions).toEqual(reference.predictions);
+  expect(new Set(saved.runs[0].predictions.flatMap(p => p.redBalls)).size).toBe(18);
+  expect(new Set(saved.runs[0].predictions.flatMap(p => p.blueBalls)).size).toBe(3);
   await page.locator('#import').setInputFiles('test-results/backup.json');
   await expect(page.getByRole('status')).toContainText('共 1 次推荐');
   await page.getByRole('button', { name: '记录与开奖', exact: true }).click();
   await page.locator('.history > summary').click();
-  await expect(page.locator('.ticket')).toHaveCount(1);
+  await expect(page.locator('.ticket')).toHaveCount(3);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: 'test-results/mobile-history.png', fullPage: false });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.getByRole('button', { name: '推荐', exact: true }).click();
   await page.screenshot({ path: 'test-results/mobile.png', fullPage: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  const rows = await page.locator('.ticket .number-row').evaluateAll(els =>
+    els.map(row => new Set([...row.querySelectorAll('.ball')].map(b => b.offsetTop)).size));
+  expect(rows).toEqual([1, 1, 1]);
+  await page.locator('[name=modelVersion]').selectOption('auto');
+  await expect(page.locator('.ticket')).toHaveCount(0);
+  await expect(page.locator('.current')).toContainText('原融合复式');
+  await page.locator('[name=modelVersion]').selectOption('coverage_v5');
+  await expect(page.locator('.ticket')).toHaveCount(3);
   expect(errors).toEqual([]); expect(remote).toEqual([]); expect(runtimeRequests).toEqual([]);
 });
 test('legacy backup settles each run and blocks HTML injection', async ({ page }) => {
@@ -66,10 +81,14 @@ test('legacy backup settles each run and blocks HTML injection', async ({ page }
 test('custom parameters are computed and identical regeneration is idempotent', async ({ page }) => {
   await page.goto('./');
   await expect(page.locator('#plan button')).toBeEnabled();
+  await page.locator('[name=modelVersion]').selectOption('auto');
+  await expect(page.locator('.action-row')).toContainText('¥6');
   await page.locator('[name=recentWindow]').fill('30');
   await page.locator('[name=recentWindow]').blur();
   await page.getByRole('button', { name: '生成推荐并保存' }).click();
   await expect(page.locator('.ticket')).toHaveCount(1, { timeout: process.env.SITE_URL ? 540000 : 240000 });
+  await expect(page.locator('.ticket .ball.blue')).toHaveCount(3);
+  await expect(page.locator('.ticket tbody tr')).toHaveCount(9);
   await page.getByRole('button', { name: '生成推荐并保存' }).click();
   await expect(page.getByRole('status')).toContainText('方案已保存');
   await page.getByRole('button', { name: '记录与开奖', exact: true }).click();

@@ -1,12 +1,12 @@
 import './style.css';
-import { defaultPlan, emptyState, loadState, saveState, mergeBackup, validatePlan } from './storage.js';
-import { combination, settleRun } from './settlement.js';
+import { defaultPlan, planFor, emptyState, loadState, saveState, mergeBackup, validatePlan } from './storage.js';
+import { combination, settleRun, needsSettlement } from './settlement.js';
 import { mergeRuns } from './records.js';
 import { synchronize, authorized, authorizationRemembered, authorizationStorageKey, reloadAuthorization, setAuthorization, archiveUrl } from './cloud.js';
 import { validateSourceStatus, pendingIssue, assertDrawConfirmed } from './source-status.js';
 
 const app = document.querySelector('#app');
-const names = { auto: '多模型融合', recent_focus_v3: '近期优先', hit_rate_v4: '命中率模型', balanced_v2: '均衡模型', baseline_v1: '长期基线', uniform_random_v0: '随机对照' };
+const names = { coverage_v5: '分散覆盖 V5', auto: '原融合复式', ensemble_fusion: '原融合复式', recent_focus_v3: '近期优先', hit_rate_v4: '命中率模型', balanced_v2: '均衡模型', baseline_v1: '长期基线', uniform_random_v0: '随机对照' };
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const balls = (values, blue = false) => `<span class="balls">${values.map(n => `<span class="ball ${blue ? 'blue' : ''}">${String(n).padStart(2, '0')}</span>`).join('')}</span>`;
 const date = timestamp => new Date(Number(timestamp)).toLocaleString('zh-CN');
@@ -24,7 +24,7 @@ function commitState(transform) {
 function withSettlements(current) {
   return { ...current, runs: current.runs.map(run => {
     const draw = data?.draws.find(d => d.issue === run.targetIssue);
-    return !run.settlement && draw ? { ...run, settlement: settleRun(draw, run.predictions) } : run;
+    return needsSettlement(run) && draw ? { ...run, settlement: settleRun(draw, run.predictions) } : run;
   }) };
 }
 function updateCloudStatus() {
@@ -93,6 +93,7 @@ async function refresh() {
   if (data && next.latestIssue < data.latestIssue) throw new Error('检测到数据回退，请稍后重试');
   if (!statusResponse.ok && next.verification?.policyVersion) throw new Error('开奖确认状态下载失败，请稍后重试');
   sourceStatus = statusResponse.ok ? validateSourceStatus(await statusResponse.json(), next) : null;
+  if (data?.latestIssue !== next.latestIssue) result = null;
   data = next;
 }
 function sourceStatusHtml() {
@@ -107,27 +108,62 @@ function planKey(plan) {
   return [data.latestIssue, plan.singleCount, plan.compoundCount, plan.redCount, plan.blueCount, plan.recentWindow].join('|');
 }
 async function settle() {
-  const unsettled = state.runs.filter(r => !r.settlement && data.draws.some(d => d.issue === r.targetIssue));
+  const unsettled = state.runs.filter(r => needsSettlement(r) && data.draws.some(d => d.issue === r.targetIssue));
   if (!unsettled.length) return;
   await commitState(withSettlements);
 }
 function card(prediction, index) {
   const bets = combination(prediction.redBalls.length, 6) * prediction.blueBalls.length;
-  return `<article class="ticket"><div class="row"><strong>方案 ${String(index + 1).padStart(2, '0')}</strong><span class="muted">${prediction.redBalls.length} 红 + ${prediction.blueBalls.length} 蓝 · ${bets} 注 / ¥${bets * 2}</span></div><div class="number-row">${balls(prediction.redBalls)}<span class="separator">＋</span>${balls(prediction.blueBalls, true)}</div><p class="muted">${escape(prediction.note)}</p><details><summary>选号依据与单球评分</summary><ul>${(prediction.reasons || []).map(reason => `<li>${escape(reason)}</li>`).join('')}</ul><div class="table-scroll"><table><thead><tr><th>号码</th><th>综合分</th><th>全历史次数</th><th>遗漏期数</th></tr></thead><tbody>${(prediction.ballDetails || []).map(d => `<tr><td>${escape(d.number ?? d.ball)}</td><td>${escape(d.totalScore ?? d.total ?? d.score)}</td><td>${escape(d.fullCount)}</td><td>${escape(d.missCount)}</td></tr>`).join('')}</tbody></table></div></details></article>`;
+  return `<article class="ticket"><div class="row"><strong>${prediction.modelVersion === 'coverage_v5' ? '第 ' + (index + 1) + ' 注' : '方案 ' + (index + 1)}</strong><span class="muted">${prediction.redBalls.length} 红 + ${prediction.blueBalls.length} 蓝 · ${bets} 注 / ¥${bets * 2}</span></div><div class="number-row">${balls(prediction.redBalls)}<span class="separator">＋</span>${balls(prediction.blueBalls, true)}</div><p class="muted">${escape(prediction.note)}</p><details><summary>选号依据与单球评分</summary><ul>${(prediction.reasons || []).map(reason => `<li>${escape(reason)}</li>`).join('')}</ul><div class="table-scroll"><table><thead><tr><th>号码</th><th>综合分</th><th>全历史次数</th><th>遗漏期数</th></tr></thead><tbody>${(prediction.ballDetails || []).map(d => `<tr><td>${escape(d.number ?? d.ball)}</td><td>${escape(d.totalScore ?? d.total ?? d.score)}</td><td>${escape(d.fullCount)}</td><td>${escape(d.missCount)}</td></tr>`).join('')}</tbody></table></div></details></article>`;
 }
-function evaluationHtml(evaluation) {
-  if (!evaluation || !Array.isArray(evaluation.modelReports) || evaluation.modelReports.some(r => !['selectionScore', 'averageBestRedHits', 'blueHitRate', 'prizeHitRate', 'roi'].every(k => Number.isFinite(r[k])))) return '';
-  return `<section class="panel"><div class="row"><h2>历史验证</h2><span class="muted">${escape(evaluation.foldCount)} 个窗口 · 每窗口 ${escape(evaluation.sampleLimit)} 期</span></div><p class="muted">按相同注数比较模型；综合分来自历史表现，不是下一期中奖概率。一等奖、二等奖奖金浮动，模拟收益未计入。</p><div class="table-scroll"><table><thead><tr><th>模型</th><th>综合分</th><th>平均红球命中</th><th>蓝球命中率</th><th>中奖期比例</th><th>模拟收益率</th></tr></thead><tbody>${evaluation.modelReports.map(r => `<tr><td>${escape(names[r.version] || r.version)}</td><td><strong>${r.selectionScore.toFixed(2)}</strong></td><td>${r.averageBestRedHits.toFixed(2)}</td><td>${(r.blueHitRate * 100).toFixed(1)}%</td><td>${(r.prizeHitRate * 100).toFixed(1)}%</td><td>${(r.roi * 100).toFixed(1)}%</td></tr>`).join('')}</tbody></table></div></section>`;
+const percent = value => (value * 100).toFixed(1) + '%';
+function evaluationHtml(evaluation, selected = 'coverage_v5') {
+  if (evaluation?.evaluationVersion !== 'coverage_v5' || !Array.isArray(evaluation.modelReports)) return '';
+  const reports = evaluation.modelReports;
+  const active = reports.find(r => r.version === selected);
+  if (!Array.isArray(active?.recent) || reports.some(r => !Number.isFinite(r.selectionScore))) return '';
+  const rows = reports.map(r => `<tr class="${r === active ? 'current' : ''}">
+    <td>${escape(names[r.version] || r.version)}</td><td>${percent(r.prizeHitRate)}</td>
+    <td>${percent(r.recoveryRate)}</td><td>${escape(r.longestMiss)} 期</td>
+    <td>${percent(r.atLeastThreeRedRate)}</td><td>${percent(r.blueHitRate)}</td>
+    <td>${percent(r.roi)}</td><td>${r.selectionScore.toFixed(2)}</td></tr>`).join('');
+  return `<section class="panel"><div class="row"><h2>历史验证</h2><span class="muted">截至 ${escape(evaluation.latestIssue)} 期</span></div>
+    <p class="muted">${escape(names[selected])} · 每期 3 注，模拟投入 ¥6</p>
+    <div class="trend">${active.recent.map(r => `<div><span>近 ${escape(r.issueCount)} 期</span><strong>${percent(r.prizeHitRate)}</strong>
+      <small>中奖 ${escape(r.wins)} 期 · 回本 ${escape(r.recovered)} 期</small></div>`).join('')}</div>
+    <h3>同预算对比 · 近 ${escape(active.issueCount)} 期</h3>
+    <div class="table-scroll"><table><thead><tr><th>模型</th><th>中奖率</th><th>回本率</th><th>最长未中</th>
+      <th>至少 3 红</th><th>蓝球命中</th><th>模拟收益率</th><th>综合分</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="small muted">按期统计，任一注中奖即计 1 期。回本指当期奖金至少 6 元。逐期只用此前开奖，综合分按 6 个窗口计算，不能预测下期开奖。收益只计固定奖金，含已确认的福运奖。</p></section>`;
 }
 function recommendationHtml() {
   const plan = state.plan;
-  const latest = state.runs.find(r => r.sourceIssue === data?.latestIssue);
+  const latest = state.runs.find(r => r.sourceIssue === data?.latestIssue &&
+    r.plan?.modelVersion === plan.modelVersion && r.plan.recentWindow === plan.recentWindow &&
+    r.report?.evaluation?.evaluationVersion === 'coverage_v5');
   const saved = latest?.report;
+  const spread = plan.modelVersion === 'coverage_v5';
+  const model = plan.modelVersion === 'auto' ? 'ensemble_fusion' : plan.modelVersion;
+  const options = Object.entries(names).filter(([key]) => !['uniform_random_v0', 'ensemble_fusion'].includes(key));
   const shown = result || (saved?.analysis && Array.isArray(saved.predictions) && Array.isArray(saved.narrative) ? saved : null);
-  return `<section class="panel"><div class="row"><h2>生成下一期方案</h2><span class="tag">浏览器内计算</span></div><form id="plan"><div class="fields">${[['redCount', '复式红球', 6, 20], ['blueCount', '复式蓝球', 1, 16], ['compoundCount', '复式组数', 0, 5], ['singleCount', '单式组数', 0, 10], ['recentWindow', '近期窗口 / 期', 30, 500]].map(([key, label, min, max]) => `<label>${label}<input name="${key}" type="number" min="${min}" max="${max}" required value="${plan[key]}" ${busy ? 'disabled' : ''}></label>`).join('')}<label>模型<select name="modelVersion" ${busy ? 'disabled' : ''}>${Object.entries(names).filter(([key]) => key !== 'uniform_random_v0').map(([key, name]) => `<option value="${key}" ${plan.modelVersion === key ? 'selected' : ''}>${name}</option>`).join('')}</select></label></div><div class="row action-row"><p class="muted">本次 ${plan.singleCount + plan.compoundCount * combination(plan.redCount, 6) * plan.blueCount} 注 · 模拟投入 ¥${2 * (plan.singleCount + plan.compoundCount * combination(plan.redCount, 6) * plan.blueCount)}</p><button class="primary" type="submit" ${busy || !data || pendingIssue(sourceStatus, data) ? 'disabled' : ''}>${busy ? '计算中，请稍候…' : '生成推荐并保存'}</button></div></form><p class="small muted">默认方案直接使用最新公开数据；首次自定义计算需下载运行文件并重新回测，可能需要数分钟。相同数据和参数会得到相同号码，不重复保存。彩票开奖结果随机，研究评分无法保证中奖。</p></section>${shown ? `<section class="panel"><div class="row"><h2>第 ${escape(shown.analysis.targetIssue)} 期推荐</h2><span class="muted">依据 ${escape(shown.analysis.latestIssue || data.latestIssue)} 期及之前数据</span></div>${shown.predictions.map(card).join('')}<div class="narrative">${shown.narrative.map(n => `<p>${escape(n)}</p>`).join('')}</div></section>${evaluationHtml(shown.evaluation)}` : `<section class="empty panel"><span class="empty-mark">06 + 03</span><h2>从一组有依据的方案开始</h2><p class="muted">默认方案随开奖预先计算，使用四个模型的历史验证结果加权融合。</p></section>${data ? evaluationHtml(data.defaultEvaluation) : ''}`}`;
+  return `<section class="panel"><div class="row"><h2>生成下一期方案</h2><span class="tag">固定预算</span></div>
+    <form id="plan"><div class="fields">
+      <label>选号模型<select name="modelVersion" ${busy ? 'disabled' : ''}>${options.map(([key, name]) =>
+        `<option value="${key}" ${plan.modelVersion === key ? 'selected' : ''}>${name}</option>`).join('')}</select></label>
+      <label>近期窗口 / 期<input name="recentWindow" type="number" min="30" max="500" required value="${escape(plan.recentWindow)}" ${busy ? 'disabled' : ''}></label>
+    </div><div class="row action-row"><p>${spread ? '3 注单式' : '6 红 3 蓝复式'} · 合计 ¥6</p>
+    <button class="primary" type="submit" ${busy || !data || pendingIssue(sourceStatus, data) ? 'disabled' : ''}>${busy ? '计算中，请稍候…' : '生成推荐并保存'}</button></div></form>
+    <p class="small muted">默认方案已预先计算。自定义窗口会在浏览器内重新回测，可能需要数分钟。相同参数不重复保存。各方案供对比，请勿叠加投入。</p></section>
+    ${shown ? `<section class="panel"><div class="row"><h2>第 ${escape(shown.analysis.targetIssue)} 期推荐</h2>
+      <span class="muted">${escape(names[shown.predictions[0]?.modelVersion] || '已保存方案')} · 依据 ${escape(shown.analysis.latestIssue)} 期及之前数据</span></div>
+      ${shown.predictions.map(card).join('')}<div class="narrative">${shown.narrative.map(n => `<p>${escape(n)}</p>`).join('')}</div></section>
+      ${evaluationHtml(shown.evaluation, shown.predictions[0]?.modelVersion)}` :
+      `<section class="empty panel"><h2>${spread ? '三注单式，红蓝球各不重复' : '一组复式，共用六个红球'}</h2>
+      <p class="muted">${spread ? '合计覆盖 18 个红球和 3 个蓝球，每注 6 红 1 蓝。' : '同一组红球分别搭配三个不同蓝球。'}</p></section>
+      ${data && plan.recentWindow === 500 ? evaluationHtml(data.defaultEvaluation, model) : ''}`}`;
 }
 function historyHtml() {
-  return `<section class="panel"><div class="row"><h2>推荐记录</h2><span class="muted">${state.runs.length} 条记录 · 本地与 GitHub 合并</span></div>${state.runs.length ? state.runs.map(r => `<details class="history"><summary><span><strong>第 ${escape(r.targetIssue)} 期</strong><span class="muted">${date(r.createdAt)}</span></span><span class="tag">${r.settlement ? '已结算' : '待开奖'}</span></summary>${r.predictions.map(card).join('')}${r.settlement ? `<div class="settlement">${r.settlement.betCount} 注 · 投入 ¥${r.settlement.investedAmount} · 固定奖金 ¥${r.settlement.simulatedPrizeAmount} · 最佳红球 ${r.settlement.bestRedHits} 个 · 蓝球${r.settlement.blueHit ? '命中' : '未命中'}<p class="small">一等奖 ${r.settlement.tierCounts.first} 注，二等奖 ${r.settlement.tierCounts.second} 注；这两项浮动奖金未计入收益。</p></div>` : ''}</details>`).join('') : '<p class="empty muted">生成的方案会保存在这里，开奖后自动结算。</p>'}</section><section class="panel"><div class="row"><h2>近期开奖</h2><span class="muted">展示最近 50 期 / 完整数据 ${data?.draws.length || 0} 期</span></div>${(data?.draws || []).slice(0, 50).map(d => `<div class="draw-row"><span><strong>${d.issue}</strong><small>${d.date}</small></span><div class="number-row">${balls(d.redBalls)}${balls([d.blueBall], true)}</div></div>`).join('')}</section>`;
+  return `<section class="panel"><div class="row"><h2>推荐记录</h2><span class="muted">${state.runs.length} 条记录 · 本地与 GitHub 合并</span></div>${state.runs.length ? state.runs.map(r => `<details class="history"><summary><span><strong>第 ${escape(r.targetIssue)} 期</strong><span class="muted">${date(r.createdAt)}</span></span><span class="tag">${r.settlement ? '已结算' : '待开奖'}</span></summary>${r.predictions.map(card).join('')}${r.settlement ? `<div class="settlement">${r.settlement.betCount} 注 · 投入 ¥${r.settlement.investedAmount} · 固定奖金 ¥${r.settlement.simulatedPrizeAmount} · 最佳红球 ${r.settlement.bestRedHits} 个 · 蓝球${r.settlement.blueHit ? '命中' : '未命中'}<p class="small">${r.settlement.tierCounts.lucky ? '福运奖 ' + escape(r.settlement.tierCounts.lucky) + ' 注，' : ''}一等奖 ${r.settlement.tierCounts.first} 注，二等奖 ${r.settlement.tierCounts.second} 注；这两项浮动奖金未计入收益。</p></div>` : ''}</details>`).join('') : '<p class="empty muted">生成的方案会保存在这里，开奖后自动结算。</p>'}</section><section class="panel"><div class="row"><h2>近期开奖</h2><span class="muted">展示最近 50 期 / 完整数据 ${data?.draws.length || 0} 期</span></div>${(data?.draws || []).slice(0, 50).map(d => `<div class="draw-row"><span><strong>${d.issue}</strong><small>${d.date}</small></span><div class="number-row">${balls(d.redBalls)}${balls([d.blueBall], true)}</div></div>`).join('')}</section>`;
 }
 function backupHtml() {
   return `<section class="panel cloud-panel"><div class="row"><h2>GitHub 公开记录同步</h2><span class="tag">跨设备共享</span></div><p>推荐、研究报告和结算自动下载到当前浏览器；上传成功后，换手机或电脑打开网站即可读取。所有上传记录公开可见。</p><p class="cloud-status" data-cloud-status>${escape(cloudMessage)}</p><p class="small muted" id="authorization-status">${escape(authorizationLabel())}</p><form id="cloud-auth"><label>GitHub 上传授权<input id="github-token" type="password" autocomplete="off" spellcheck="false" placeholder="粘贴仅授权 wealth 仓库的令牌" required></label><div class="cloud-actions"><button class="primary" type="submit">记住此设备并同步</button><button type="button" data-sync ${syncing ? 'disabled' : ''}>立即同步</button><button type="button" id="clear-auth">清除此设备授权</button></div></form><details class="cloud-help"><summary>如何配置上传授权</summary><p>使用仓库所有者或有写入权限的 GitHub 账号，在 <a href="https://github.com/settings/personal-access-tokens/new?name=Wealth+SSQ+sync&amp;target_name=lingfenglxz&amp;contents=write" target="_blank" rel="noopener noreferrer">GitHub 创建 Fine-grained personal access token</a>。Repository access 选择 Only select repositories → wealth；Repository permissions 中 Contents 选择 Read and write，并设置到期时间。复制令牌到上面的输入框。</p><p>授权保存在此设备的当前浏览器，关闭标签页或重启浏览器后仍可自动上传。每个设备或不同浏览器分别配置；令牌到期或清除浏览器数据后需重新填写。共用这份浏览器配置文件的人也能使用授权；无痕窗口可能无法长期保存。令牌不会写入网站源码、公开记录或 JSON 备份。没有授权也能读取公开记录、生成并保存本地推荐；以后配置授权会补传。</p></details><p class="small muted"><a href="${archiveUrl}" target="_blank" rel="noopener noreferrer">查看仓库记录文件</a> · 新推荐与导入记录在授权有效时自动上传；离线记录在网络恢复后尝试补传。开奖后 Actions 每小时自动结算云端记录。</p></section><section class="panel"><h2>本地备份</h2><p>浏览器保留完整本地副本。上传前清理浏览器会丢失待上传记录，请先同步或导出。</p><div class="backup-grid"><article><h3>导出完整备份</h3><p class="muted">包含 ${state.runs.length} 次推荐、报告和结算；不包含 GitHub 授权。</p><button id="export">下载 JSON 备份</button></article><article><h3>导入并合并</h3><p class="muted">支持本网页、Android 应用及原服务器的双色球备份。相同记录自动合并，号码不同的方案保留各自记录。</p><label class="file-button">选择备份文件<input id="import" type="file" accept=".json,application/json" ${busy ? 'disabled' : ''}></label></article></div></section><section class="panel"><h2>自动更新状态</h2><p>开奖数据由 500 彩票网主查询，故障时自动回落到天吉、新浪等正式来源。新开奖须由两家不同号码来源确认，实际开奖日期核对通过后才发布。GitHub Actions 每小时检查一次，调度可能延迟。</p><dl><dt>当前期号</dt><dd>${escape(data?.latestIssue || '未加载')}</dd><dt>数据发布时间</dt><dd>${data ? new Date(data.publishedAt).toLocaleString('zh-CN') : '—'}</dd><dt>完整历史</dt><dd>${data?.draws.length || 0} 期</dd></dl><button id="refresh" ${busy ? 'disabled' : ''}>检查网站最新数据</button><p class="small muted">网页与 GitHub 直接同步，无需原后端服务器。</p>${sourceStatusHtml()}</section>`;
@@ -138,13 +174,10 @@ function render() {
   app.querySelectorAll('[data-page]').forEach(button => button.onclick = () => { page = button.dataset.page; render(); });
   for (const id of ['refresh', 'top-refresh']) app.querySelector('#' + id)?.addEventListener('click', () => perform(async () => { await refresh(); await settle(); void syncRecords(true); message = `已检查，当前最新第 ${data.latestIssue} 期`; }));
   app.querySelector('#plan')?.addEventListener('change', event => {
-    const form = event.currentTarget;
-    const plan = Object.fromEntries(new FormData(form));
-    for (const key of Object.keys(defaultPlan)) if (key !== 'modelVersion') plan[key] = Number(plan[key]);
-    state.plan = plan;
-    const summary = form.querySelector('.action-row p');
-    const count = plan.singleCount + plan.compoundCount * combination(plan.redCount, 6) * plan.blueCount;
-    summary.textContent = `本次 ${count} 注 · 模拟投入 ¥${count * 2}`;
+    const form = new FormData(event.currentTarget);
+    state.plan = planFor(form.get('modelVersion'), Number(form.get('recentWindow')));
+    result = null;
+    if (event.target.name === 'modelVersion') render();
   });
   app.querySelector('#plan')?.addEventListener('submit', event => {
     event.preventDefault();
@@ -155,11 +188,15 @@ function render() {
       const age = (Date.now() - new Date(data.draws[0].date + 'T21:15:00+08:00')) / 86400000;
       if (age > 5) throw new Error('开奖数据已超过 5 天未更新，请先检查 Actions 运行状态；休市期间请等待恢复开奖');
       const key = planKey(state.plan);
-      const isDefault = ['singleCount', 'compoundCount', 'redCount', 'blueCount', 'recentWindow'].every(k => state.plan[k] === defaultPlan[k]);
-      message = '正在浏览器内计算；自定义方案需要完成历史回测，请保持页面打开'; render();
-      const report = isDefault && state.plan.modelVersion === 'auto' && data.defaultRecommendation
+      const isDefault = state.plan.recentWindow === defaultPlan.recentWindow;
+      const standard = isDefault && state.plan.modelVersion === defaultPlan.modelVersion;
+      if (data.defaultEvaluation?.evaluationVersion !== 'coverage_v5') throw new Error('方案版本已更新，请刷新网站后重试');
+      message = standard ? '正在读取最新方案' : '正在浏览器内计算，请保持页面打开'; render();
+      const report = standard
         ? { ...data.defaultRecommendation, evaluation: data.defaultEvaluation }
-        : await compute({ action: 'recommend', draws: data.draws, plan: state.plan, evaluation: state.evaluations[key] || (isDefault ? data.defaultEvaluation : null) });
+        : await compute({ action: 'recommend', draws: data.draws, plan: state.plan, evaluation: isDefault ? data.defaultEvaluation : state.evaluations[key] });
+      const bets = report.predictions.reduce((sum, p) => sum + combination(p.redBalls.length, 6) * p.blueBalls.length, 0);
+      if (bets !== 3 || report.analysis.latestIssue !== data.latestIssue) throw new Error('方案预算或开奖期号异常，已停止保存');
       const id = `${key}|${state.plan.modelVersion}`;
       const run = { id, createdAt: Date.now(), targetIssue: report.analysis.targetIssue, sourceIssue: data.latestIssue, plan: { ...state.plan }, predictions: report.predictions, report };
       await commitState(current => ({ ...current, runs: mergeRuns(current.runs, [run]), evaluations: { [key]: report.evaluation } })); result = report;

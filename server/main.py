@@ -583,6 +583,11 @@ def build_server_settlement(draw: SsqDraw, predictions: list[dict[str, Any]]) ->
     }
 
 
+def lucky_active(issue: str) -> bool:
+    # Confirmed special-rule interval. Extend only after an official announcement.
+    return "2026014" <= issue <= "2026075"
+
+
 def settle_server_prediction(prediction: dict[str, Any], draw: SsqDraw) -> dict[str, Any] | None:
     reds = [int(value) for value in prediction.get("redBalls") or []]
     blues = [int(value) for value in prediction.get("blueBalls") or []]
@@ -593,6 +598,8 @@ def settle_server_prediction(prediction: dict[str, Any], draw: SsqDraw) -> dict[
     has_blue = draw.blueBall in blues
     losing_blue_count = len(blues) - (1 if has_blue else 0)
     tiers = {"first": 0, "second": 0, "third": 0, "fourth": 0, "fifth": 0, "sixth": 0}
+    if lucky_active(draw.issue):
+        tiers["lucky"] = combination(red_overlap, 3) * combination(non_hit_reds, 3) * losing_blue_count
     for red_hits in range(0, 7):
         red_count = combination(red_overlap, red_hits) * combination(non_hit_reds, 6 - red_hits)
         if red_count <= 0:
@@ -602,6 +609,7 @@ def settle_server_prediction(prediction: dict[str, Any], draw: SsqDraw) -> dict[
         if losing_blue_count > 0:
             add_server_tier(tiers, red_hits, False, red_count * losing_blue_count)
     prize = tiers["third"] * 3000.0 + tiers["fourth"] * 200.0 + tiers["fifth"] * 10.0 + tiers["sixth"] * 5.0
+    prize += tiers.get("lucky", 0) * 5.0
     return {
         "label": "复式" if len(reds) > 6 or len(blues) > 1 else "单式",
         "redBalls": sorted(reds),
@@ -2258,7 +2266,7 @@ def backtest_model(
         best_red_hits.append(red_hit)
         blue_hits += int(blue_hit)
         at_least_three += int(red_hit >= 3)
-        prize_hits += int(any(item["prizeAmount"] > 0 for item in settled))
+        prize_hits += int(any(any(item["tierCounts"].values()) for item in settled))
         bet_counts.append(sum(item["betCount"] for item in settled))
         distinct_blue_counts.append(len({blue for item in predictions for blue in item["blueBalls"]}))
         invested_amount += sum(item["betCount"] * 2.0 for item in settled)

@@ -5,6 +5,9 @@ export function combination(n, k) {
   return Math.round(value);
 }
 const emptyTiers = () => ({ first: 0, second: 0, third: 0, fourth: 0, fifth: 0, sixth: 0 });
+export const luckyActive = issue => issue >= '2026014' && issue <= '2026075';
+export const needsSettlement = run => !run.settlement ||
+  (luckyActive(run.targetIssue) && run.settlement.tierCounts?.lucky === undefined);
 function tier(red, blue) {
   if (red === 6) return blue ? 'first' : 'second';
   if (red === 5 && blue) return 'third';
@@ -17,16 +20,18 @@ export function settlePrediction(prediction, draw) {
   const overlap = reds.filter(n => draw.redBalls.includes(n)).length;
   const hasBlue = blues.includes(draw.blueBall);
   const tiers = emptyTiers();
+  if (luckyActive(draw.issue)) tiers.lucky = combination(overlap, 3) * combination(reds.length - overlap, 3) * (blues.length - Number(hasBlue));
   for (let hits = 0; hits <= 6; hits++) {
     const count = combination(overlap, hits) * combination(reds.length - overlap, 6 - hits);
     if (hasBlue && tier(hits, true)) tiers[tier(hits, true)] += count;
     if (tier(hits, false)) tiers[tier(hits, false)] += count * (blues.length - Number(hasBlue));
   }
-  return { label: reds.length > 6 || blues.length > 1 ? '复式' : '单式', redBalls: [...reds].sort((a, b) => a - b), blueBalls: [...blues].sort((a, b) => a - b), betCount: combination(reds.length, 6) * blues.length, bestRedHits: Math.min(overlap, 6), blueHit: hasBlue, prizeAmount: tiers.third * 3000 + tiers.fourth * 200 + tiers.fifth * 10 + tiers.sixth * 5, tierCounts: tiers };
+  return { label: reds.length > 6 || blues.length > 1 ? '复式' : '单式', redBalls: [...reds].sort((a, b) => a - b), blueBalls: [...blues].sort((a, b) => a - b), betCount: combination(reds.length, 6) * blues.length, bestRedHits: Math.min(overlap, 6), blueHit: hasBlue, prizeAmount: tiers.third * 3000 + tiers.fourth * 200 + tiers.fifth * 10 + (tiers.sixth + (tiers.lucky ?? 0)) * 5, tierCounts: tiers };
 }
 export function settleRun(draw, predictions) {
   const details = predictions.map(p => settlePrediction(p, draw));
   const tiers = emptyTiers();
+  if (luckyActive(draw.issue)) tiers.lucky = 0;
   for (const detail of details) for (const key of Object.keys(tiers)) tiers[key] += detail.tierCounts[key];
   const bets = details.reduce((sum, d) => sum + d.betCount, 0);
   const prize = details.reduce((sum, d) => sum + d.prizeAmount, 0);

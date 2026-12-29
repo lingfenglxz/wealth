@@ -3,8 +3,8 @@ let initialized;
 async function initialize(base) {
   const { loadPyodide } = await import(/* @vite-ignore */ `${base}runtime/pyodide.mjs`);
   runtime = await loadPyodide({ indexURL: `${base}runtime/` });
-  for (const name of ['ssq_core.py', 'browser_api.py']) {
-    const response = await fetch(base + name);
+  for (const name of ['ssq_core.py', 'coverage_v5.py', 'browser_api.py']) {
+    const response = await fetch(base + name, { cache: 'no-store' });
     if (!response.ok) throw new Error(`算法文件加载失败：${name}`);
     runtime.FS.writeFile(`/home/pyodide/${name}`, await response.text());
   }

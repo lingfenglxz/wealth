@@ -1,5 +1,7 @@
 import json
+from datetime import date, timedelta
 from ssq_core import *
+from coverage_v5 import VERSION, LEGACY, evaluate, spread
 
 def browser_request(text):
     payload = json.loads(text)
@@ -9,17 +11,34 @@ def browser_request(text):
         return json.dumps({run['id']: build_server_settlement(actual[run['targetIssue']], run['predictions'])
                            for run in payload['runs'] if run['targetIssue'] in actual}, ensure_ascii=False)
     plan = payload['plan']
-    options = dict(recent_window=plan['recentWindow'], single_count=plan['singleCount'],
-                   compound_count=plan['compoundCount'], red_count=plan['redCount'], blue_count=plan['blueCount'])
-    evaluation = payload.get('evaluation') or build_ssq_model_evaluation(draws, **options)
-    weights = compute_fusion_weights(evaluation['modelReports'])
-    version = ENSEMBLE_MODEL_VERSION if plan['modelVersion'] == 'auto' else plan['modelVersion']
-    analysis = analyze(draws, plan['recentWindow'], version)
-    predictions = recommend(draws, plan['singleCount'], plan['compoundCount'], plan['redCount'],
-                            plan['blueCount'], analysis, version, plan['recentWindow'], fusion_weights=weights)
-    score = compute_fused_selection_score(evaluation['modelReports'], weights) if version == ENSEMBLE_MODEL_VERSION else next((r['selectionScore'] for r in evaluation['modelReports'] if r['version'] == version), 0)
+    version = LEGACY if plan['modelVersion'] == 'auto' else plan['modelVersion']
+    window = plan['recentWindow']
+    shape = tuple(plan[k] for k in ('singleCount', 'compoundCount', 'redCount', 'blueCount'))
+    if version not in (VERSION, LEGACY, *MODEL_CONFIGS) or not 30 <= window <= 500:
+        raise ValueError('模型或窗口无效')
+    if shape != ((3, 0, 6, 1) if version == VERSION else (0, 1, 6, 3)):
+        raise ValueError('每期方案固定 3 注，共 6 元')
+    evaluation = payload.get('evaluation') or {}
+    if (evaluation.get('evaluationVersion'), evaluation.get('latestIssue'), evaluation.get('recentWindow')) != (VERSION, draws[0].issue, window):
+        evaluation = evaluate(draws, window)
+    weights = evaluation['legacyWeights']
+    base = LEGACY if version == VERSION else version
+    analysis = analyze(draws, window, base)
+    predictions = recommend(draws, 0, 1, 6, 3, analysis, base, window, fusion_weights=weights)
+    if version == VERSION:
+        predictions = spread(draws, predictions[0], window)
+    # Preserve the historical sampling seed, then label the next scheduled draw.
+    latest = date.fromisoformat(draws[0].date)
+    scheduled = latest + timedelta(days=1)
+    while scheduled.weekday() not in (1, 3, 6):
+        scheduled += timedelta(days=1)
+    if scheduled.year != latest.year:
+        analysis['targetIssue'] = f'{scheduled.year}001'
+    score = next(r['selectionScore'] for r in evaluation['modelReports'] if r['version'] == version)
     for prediction in predictions:
+        prediction['targetIssue'] = analysis['targetIssue']
         prediction['score'] = score
+    narrative = ['三注合计 6 元，覆盖 18 个红球和 3 个蓝球。', '第一注沿用融合红球，另外两注从剩余号码中分散选择。'] if version == VERSION else build_narrative(analysis, version)
     return json.dumps(dict(analysis=analysis, predictions=predictions, evaluation=evaluation,
-                          narrative=build_narrative(analysis, version), weights=weights,
-                          rankings=build_number_rankings(draws, version, plan['recentWindow'])), ensure_ascii=False)
+                          narrative=narrative, weights=weights,
+                          rankings=build_number_rankings(draws, base, window)), ensure_ascii=False)

@@ -57,7 +57,10 @@ def settle_archive(payload, draws):
     index = {d['issue']: d for d in draws}
     changed = 0
     for run in payload['runs']:
-        if run.get('settlement') or run['targetIssue'] not in index:
+        previous = run.get('settlement')
+        if run['targetIssue'] not in index:
+            continue
+        if previous and (not core.lucky_active(run['targetIssue']) or 'lucky' in previous.get('tierCounts', {})):
             continue
         draw = core.SsqDraw(**index[run['targetIssue']])
         settlement = core.build_server_settlement(draw, run['predictions'])

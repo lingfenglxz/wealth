@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { emptyState, mergeBackup, validatePlan } from '../src/storage.js';
+test('the default is three singles and all plans respect six yuan', () => {
+  const plan = emptyState().plan;
+  assert.equal(plan.modelVersion, 'coverage_v5');
+  assert.equal(plan.singleCount, 3);
+  assert.equal(plan.compoundCount, 0);
+  assert.throws(() => validatePlan({ ...plan, singleCount: 4 }));
+  assert.throws(() => validatePlan({ ...plan, modelVersion: 'auto', singleCount: 4 }));
+});
 const p = { targetIssue: '2026001', createdAt: 123, modelVersion: 'auto', redBalls: [1, 2, 3, 4, 5, 6], blueBalls: [1] };
 test('Android backup groups plans, preserves distinct generations and imports idempotently', () => {
   const backup = { predictions: [p, { ...p, redBalls: [2, 3, 4, 5, 6, 7] }, { ...p, createdAt: 124 }] };

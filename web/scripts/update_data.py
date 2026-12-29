@@ -26,6 +26,15 @@ def write_json(path, value):
     temporary.write_text(json.dumps(value, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     temporary.replace(path)
 
+def default_reports(draws):
+    sys.path.insert(0, str(PUBLIC))
+    from coverage_v5 import DEFAULT_PLAN
+    from browser_api import browser_request
+    recommendation = json.loads(browser_request(json.dumps(dict(action='recommend', draws=draws, plan=DEFAULT_PLAN))))
+    evaluation = recommendation.pop('evaluation')
+    return recommendation, evaluation
+
+
 def update(seed=None, *, now=None, fetchers=None):
     current = json.loads(DATA.read_text(encoding='utf-8')) if DATA.exists() else None
     existing = current['draws'] if current else json.loads(Path(seed).read_text(encoding='utf-8-sig'))
@@ -48,14 +57,8 @@ def update(seed=None, *, now=None, fetchers=None):
         if current and draws == current['draws'] and current.get('defaultRecommendation') and current.get('defaultEvaluation'):
             recommendation, evaluation = current['defaultRecommendation'], current['defaultEvaluation']
         else:
-            core = load_core()
             print(f'Independently verified {len(draws)} draws, latest {draws[0]["issue"]}; evaluating default plan', flush=True)
-            evaluation = core.build_ssq_model_evaluation([core.SsqDraw(**d) for d in draws])
-            sys.path.insert(0, str(PUBLIC))
-            from browser_api import browser_request
-            plan = dict(singleCount=0, compoundCount=1, redCount=6, blueCount=3, recentWindow=500, modelVersion='auto')
-            recommendation = json.loads(browser_request(json.dumps(dict(action='recommend', draws=draws, plan=plan, evaluation=evaluation))))
-            recommendation.pop('evaluation')
+            recommendation, evaluation = default_reports(draws)
         payload = dict(schemaVersion=1, source=selection['source'], publishedAt=now.isoformat(),
             latestIssue=draws[0]['issue'], draws=draws, defaultEvaluation=evaluation,
             defaultRecommendation=recommendation, verification=selection['verification'])

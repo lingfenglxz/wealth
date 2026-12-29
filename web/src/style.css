@@ -9,3 +9,15 @@
 .cloud-panel a{color:#465cbd;text-underline-offset:3px}
 .sync-summary{overflow-wrap:anywhere;min-height:20px}
 @media(max-width:600px){.cloud-actions{display:grid;grid-template-columns:1fr}.cloud-actions button{width:100%}}
+#plan .fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+#plan .action-row p{font-weight:600;color:#384a8c}
+.trend{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:16px 0 26px}
+.trend div{padding:14px 16px;background:#f5f7ff;border-radius:10px;color:#505b7d;font-size:13px}
+.trend strong{display:block;font-size:24px;color:#293c85;font-variant-numeric:tabular-nums}
+.trend small{font-size:12px}
+tr.current{background:#edf2ff;color:#3347a0;font-weight:600}
+@media(max-width:760px){.trend{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.trend div{padding:10px}.trend small{font-size:11px}}
+@media(max-width:600px){
+  .ticket .number-row,.ticket .balls{gap:4px}
+  .ticket .ball{width:clamp(24px,8.3vw,34px);height:clamp(24px,8.3vw,34px);font-size:13px}
+}
