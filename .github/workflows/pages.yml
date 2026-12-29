@@ -53,6 +53,7 @@ jobs:
           npm ci
           npm test
           python scripts/test_data.py
+          python scripts/test_coverage.py
           npm run build
       - name: Browser verification
         if: github.event_name != 'schedule' || steps.update.outputs.changed == 'true' || steps.update.outputs.status_changed == 'true'
